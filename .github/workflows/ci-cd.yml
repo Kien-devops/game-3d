@@ -25,14 +25,29 @@ jobs:
           node-version: "22"
           cache: "npm"
 
-      - name: Install dependencies
+      - name: Install Node dependencies
         run: npm ci
 
-      - name: Build, typecheck, and test
+      - name: Build, typecheck, and test client/shared
         run: |
           npm run build
           npm run typecheck
           npm test
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server-rs
+
+      - name: Run Rust game-server tests
+        working-directory: server-rs
+        run: cargo test
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
 
       - name: Login to GitHub Container Registry
         uses: docker/login-action@v3
@@ -41,13 +56,15 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push game-server image
+      - name: Build and push Rust game-server image
         uses: docker/build-push-action@v6
         with:
-          context: .
-          file: server/Dockerfile
+          context: server-rs
+          file: server-rs/Dockerfile
           platforms: linux/amd64
           push: true
+          cache-from: type=gha,scope=rust-server
+          cache-to: type=gha,mode=max,scope=rust-server
           tags: |
             ghcr.io/kien-devops/game-3d-server:${{ github.sha }}
             ghcr.io/kien-devops/game-3d-server:latest
@@ -59,6 +76,8 @@ jobs:
           file: client/Dockerfile
           platforms: linux/amd64
           push: true
+          cache-from: type=gha,scope=game-web
+          cache-to: type=gha,mode=max,scope=game-web
           tags: |
             ghcr.io/kien-devops/game-3d-web:${{ github.sha }}
             ghcr.io/kien-devops/game-3d-web:latest

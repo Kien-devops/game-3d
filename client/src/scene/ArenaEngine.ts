@@ -17,6 +17,7 @@ import {
 import { FighterMesh } from './FighterMesh';
 import { PickupMesh } from './PickupMesh';
 import { VfxSystem } from './VfxSystem';
+import { buildColosseumArena, type ArenaHandle } from './ArenaBuilder';
 import { createArenaTextures, type ArenaTextureSet } from './ProceduralTextures';
 
 export type GraphicsQuality = 'high' | 'low';
@@ -34,6 +35,7 @@ interface EngineCallbacks {
   getLocalPlayerId: () => string | null;
   onCombatEvent?: (event: CombatEvent) => void;
   onFloatingText?: (popup: FloatingTextEvent) => void;
+  onFps?: (fps: number) => void;
 }
 
 export class ArenaEngine {
@@ -43,14 +45,13 @@ export class ArenaEngine {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly callbacks: EngineCallbacks;
   private readonly textures: ArenaTextureSet;
+  private readonly arena: ArenaHandle;
   private readonly pmrem: THREE.PMREMGenerator;
   private readonly envRT: THREE.WebGLRenderTarget;
   private readonly vfx: VfxSystem;
 
   private readonly fighters = new Map<string, FighterMesh>();
   private readonly pickups = new Map<string, PickupMesh>();
-  private readonly torchLights: THREE.PointLight[] = [];
-  private readonly torchFlames: THREE.Mesh[] = [];
 
   private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private readonly raycaster = new THREE.Raycaster();
@@ -74,6 +75,8 @@ export class ArenaEngine {
   private inputAccumMs = 0;
   private lastFrameMs = performance.now();
   private startMs = performance.now();
+  private fpsFrameCount = 0;
+  private fpsWindowStartMs = performance.now();
   private shakeIntensity = 0;
 
   // Client-side prediction state for local player
@@ -87,9 +90,9 @@ export class ArenaEngine {
     this.callbacks = callbacks;
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
     this.renderer.setClearColor(0x09090b);
@@ -107,9 +110,9 @@ export class ArenaEngine {
     this.camera.lookAt(0, 0, 0);
 
     this.textures = createArenaTextures();
+    this.arena = buildColosseumArena(this.scene, this.textures);
     this.vfx = new VfxSystem(this.scene);
 
-    this.buildArena();
     this.handleResize();
     this.bindEvents();
     this.loop(performance.now());
@@ -123,115 +126,12 @@ export class ArenaEngine {
     if (quality === 'low') {
       this.renderer.setPixelRatio(1);
       this.renderer.shadowMap.enabled = false;
-      for (const l of this.torchLights) l.visible = false;
     } else {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
       this.renderer.shadowMap.enabled = true;
-      for (const l of this.torchLights) l.visible = true;
     }
+    this.arena.setQuality(quality);
     this.handleResize();
-  }
-
-  private buildArena(): void {
-    const hemi = new THREE.HemisphereLight(0xe4e4e7, 0x18181b, 0.75);
-    this.scene.add(hemi);
-
-    const sun = new THREE.DirectionalLight(0xfef3c7, 1.3);
-    sun.position.set(16, 28, 14);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
-    sun.shadow.camera.near = 2;
-    sun.shadow.camera.far = 70;
-    const d = 22;
-    sun.shadow.camera.left = -d;
-    sun.shadow.camera.right = d;
-    sun.shadow.camera.top = d;
-    sun.shadow.camera.bottom = -d;
-    this.scene.add(sun);
-
-    // Textured Colosseum floor
-    const floor = new THREE.Mesh(
-      new THREE.CylinderGeometry(ARENA_RADIUS, ARENA_RADIUS + 1.1, 0.8, 36),
-      new THREE.MeshStandardMaterial({
-        map: this.textures.floorMap,
-        bumpMap: this.textures.floorBump,
-        bumpScale: 0.08,
-        roughness: 0.78,
-        metalness: 0.16,
-      }),
-    );
-    floor.position.y = -0.4;
-    floor.receiveShadow = true;
-    this.scene.add(floor);
-
-    // Inlaid brass center rings
-    const ringMat = new THREE.MeshStandardMaterial({ color: 0x52525b, roughness: 0.35, metalness: 0.85 });
-    const innerRing = new THREE.Mesh(new THREE.RingGeometry(4.8, 5.05, 48), ringMat);
-    innerRing.rotation.x = -Math.PI / 2;
-    innerRing.position.y = 0.02;
-    this.scene.add(innerRing);
-
-    const outerTrim = new THREE.Mesh(new THREE.RingGeometry(ARENA_RADIUS - 0.65, ARENA_RADIUS - 0.15, 48), ringMat);
-    outerTrim.rotation.x = -Math.PI / 2;
-    outerTrim.position.y = 0.02;
-    this.scene.add(outerTrim);
-
-    // Outer battlement ring wall
-    const wallMat = new THREE.MeshStandardMaterial({
-      map: this.textures.stoneMap,
-      bumpMap: this.textures.stoneBump,
-      bumpScale: 0.12,
-      roughness: 0.85,
-      metalness: 0.15,
-    });
-    const wall = new THREE.Mesh(
-      new THREE.CylinderGeometry(ARENA_RADIUS + 0.9, ARENA_RADIUS + 1.3, 1.5, 24, 1, true),
-      wallMat,
-    );
-    wall.position.y = 0.75;
-    wall.material.side = THREE.DoubleSide;
-    this.scene.add(wall);
-
-    // Carved pillars with plinth & capital
-    const capMat = new THREE.MeshStandardMaterial({ color: 0x3f3f46, roughness: 0.5, metalness: 0.4 });
-    for (const p of ARENA_PILLARS) {
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(p.radius * 1.18, p.radius * 1.24, 0.45, 10), capMat);
-      base.position.set(p.x, 0.22, p.z);
-      base.receiveShadow = true;
-      this.scene.add(base);
-
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(p.radius, p.radius * 1.04, p.height, 12), wallMat);
-      col.position.set(p.x, p.height / 2, p.z);
-      col.castShadow = true;
-      col.receiveShadow = true;
-      this.scene.add(col);
-
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(p.radius * 1.2, p.radius * 1.06, 0.42, 10), capMat);
-      cap.position.set(p.x, p.height + 0.2, p.z);
-      this.scene.add(cap);
-    }
-
-    // 4 Corner brazier torches for warm depth
-    const brazierAngles = [Math.PI * 0.25, Math.PI * 0.75, -Math.PI * 0.75, -Math.PI * 0.25];
-    const flameMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
-    for (const a of brazierAngles) {
-      const bx = Math.cos(a) * (ARENA_RADIUS + 0.2);
-      const bz = Math.sin(a) * (ARENA_RADIUS + 0.2);
-
-      const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.6, 2.2, 8), capMat);
-      stand.position.set(bx, 1.1, bz);
-      this.scene.add(stand);
-
-      const flame = new THREE.Mesh(new THREE.OctahedronGeometry(0.38, 0), flameMat);
-      flame.position.set(bx, 2.55, bz);
-      this.scene.add(flame);
-      this.torchFlames.push(flame);
-
-      const light = new THREE.PointLight(0xf59e0b, 14, 18, 1.8);
-      light.position.set(bx, 3.2, bz);
-      this.scene.add(light);
-      this.torchLights.push(light);
-    }
   }
 
   setSnapshot(snapshot: RoomSnapshot | null): void {
@@ -437,14 +337,7 @@ export class ArenaEngine {
     this.lastFrameMs = nowMs;
     const elapsedSec = (nowMs - this.startMs) / 1000;
 
-    // Flicker torch flames gently
-    for (let i = 0; i < this.torchFlames.length; i += 1) {
-      const f = this.torchFlames[i]!;
-      const flick = 0.85 + Math.sin(elapsedSec * 9 + i * 2.1) * 0.16;
-      f.scale.set(flick, 1 + Math.sin(elapsedSec * 12 + i) * 0.22, flick);
-      const l = this.torchLights[i];
-      if (l && l.visible) l.intensity = 12.5 + Math.sin(elapsedSec * 10 + i * 1.7) * 2.5;
-    }
+    this.arena.update(elapsedSec, dtSec);
 
     const snap = this.latestSnapshot;
     const localId = this.callbacks.getLocalPlayerId();
@@ -496,6 +389,13 @@ export class ArenaEngine {
             facing: this.predFacing,
             speed: localSpeed,
           });
+        } else if (snap.phase === 'fighting') {
+          mesh.update(player, dtSec, {
+            x: player.x + player.vx * 0.018,
+            z: player.z + player.vz * 0.018,
+            facing: player.facing,
+            speed: Math.hypot(player.vx, player.vz),
+          });
         } else {
           mesh.update(player, dtSec);
         }
@@ -533,6 +433,15 @@ export class ArenaEngine {
     }
 
     this.renderer.render(this.scene, this.camera);
+
+    this.fpsFrameCount += 1;
+    const fpsElapsedMs = nowMs - this.fpsWindowStartMs;
+    if (fpsElapsedMs >= 500) {
+      const fps = Math.round((this.fpsFrameCount * 1000) / fpsElapsedMs);
+      this.callbacks.onFps?.(fps);
+      this.fpsFrameCount = 0;
+      this.fpsWindowStartMs = nowMs;
+    }
   };
 
   private handleResize = (): void => {
@@ -604,6 +513,7 @@ export class ArenaEngine {
     window.removeEventListener('mouseup', this.onMouseUp);
     this.canvas.removeEventListener('contextmenu', this.onContextMenu);
     this.vfx.dispose();
+    this.arena.dispose();
     this.textures.dispose();
     this.envRT.dispose();
     this.pmrem.dispose();

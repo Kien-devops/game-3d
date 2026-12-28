@@ -16,6 +16,7 @@ export function App() {
   const [muted, setMuted] = useState(false);
   const [lockOn, setLockOn] = useState(true);
   const [quality, setQuality] = useState<GraphicsQuality>('high');
+  const [fps, setFps] = useState<number>(60);
   const [modelsReady, setModelsReady] = useState(() => modelCache.isReady());
 
   useEffect(() => {
@@ -84,6 +85,7 @@ export function App() {
       getLocalPlayerId: () => playerIdRef.current,
       onCombatEvent: handleCombatEvent,
       onFloatingText: handleFloatingText,
+      onFps: setFps,
     });
     engineRef.current = engine;
     return () => {
@@ -163,6 +165,7 @@ export function App() {
           snapshot={socket.snapshot}
           localPlayerId={socket.playerId}
           latencyMs={socket.latencyMs}
+          fps={fps}
           opponentLeft={socket.opponentLeft}
           popups={popups}
           muted={muted}

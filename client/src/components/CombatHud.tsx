@@ -6,6 +6,7 @@ interface CombatHudProps {
   snapshot: RoomSnapshot;
   localPlayerId: string | null;
   latencyMs: number | null;
+  fps?: number;
   opponentLeft: boolean;
   popups: FloatingTextEvent[];
   muted: boolean;
@@ -94,6 +95,7 @@ export function CombatHud({
   snapshot,
   localPlayerId,
   latencyMs,
+  fps,
   opponentLeft,
   popups,
   muted,
@@ -178,9 +180,11 @@ export function CombatHud({
 
       <div className="hud-bottom">
         <div className="hud-chip">
-          <span>ROOM {snapshot.roomCode}</span>
+          <span>{fps ?? '--'} FPS</span>
           <span>·</span>
           <span>{latencyMs !== null ? `${latencyMs} ms` : '-- ms'}</span>
+          <span>·</span>
+          <span>RUST 60Hz</span>
         </div>
         <div className="hud-chip">
           <button type="button" className="hud-btn-small" onClick={onToggleLockOn} aria-label="Toggle auto lock-on">
