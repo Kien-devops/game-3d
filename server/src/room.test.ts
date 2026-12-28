@@ -85,3 +85,22 @@ test('DuelRoom spawns shield pickup and applies shield on collection', () => {
   assert.equal(snap.items[0]?.type, 'aegis_shield');
   assert.ok(ITEM_SHIELD_AMOUNT > 0);
 });
+
+test('DuelRoom advances 3-hit sword combo on consecutive swings', () => {
+  const room = new DuelRoom('CMB123', 'private');
+  room.addPlayer('p1', 'Alice', false);
+  room.addPlayer('p2', 'Bob', false);
+  room.step(ROUND_COUNTDOWN_MS + 10, 1000);
+
+  const steps: number[] = [];
+  for (let swing = 0; swing < 3; swing += 1) {
+    room.setInput('p1', { moveX: 0, moveZ: 0, aimAngle: Math.PI, attack: true, guard: false, dash: false, seq: swing * 20 });
+    room.step(TICK_MS, 2000 + swing * 500);
+    steps.push(room.getSnapshot().players[0]!.comboStep);
+    room.setInput('p1', { moveX: 0, moveZ: 0, aimAngle: Math.PI, attack: false, guard: false, dash: false, seq: swing * 20 + 1 });
+    for (let i = 0; i < 14; i += 1) {
+      room.step(TICK_MS, 2040 + swing * 500 + i * TICK_MS);
+    }
+  }
+  assert.deepEqual(steps, [1, 2, 3]);
+});

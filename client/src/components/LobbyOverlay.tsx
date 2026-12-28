@@ -48,7 +48,10 @@ export function LobbyOverlay({
     <div className="lobby-backdrop">
       <div className="lobby-card">
         <div className="lobby-header">
-          <h1 className="lobby-title">Blade Arena 3D</h1>
+          <div>
+            <h1 className="lobby-title">Blade Arena 3D</h1>
+            <div className="lobby-sub">1v1 Colosseum Duel · 30Hz Authoritative</div>
+          </div>
           <span className={`status-pill ${isConnected ? 'online' : 'offline'}`}>
             {status === 'connected' ? 'ONLINE' : status === 'connecting' ? 'CONNECTING' : 'OFFLINE'}
           </span>
@@ -87,7 +90,7 @@ export function LobbyOverlay({
         ) : (
           <>
             <label className="field-label">
-              Tên nhân vật
+              Tên hiệp sĩ
               <input
                 className="text-input"
                 type="text"
@@ -152,14 +155,24 @@ export function LobbyOverlay({
             <span className="kbd">WASD</span> Di chuyển
           </div>
           <div>
-            <span className="kbd">LMB / J</span> Chém kiếm
+            <span className="kbd">LMB / J / E</span> Chém (Combo x3)
           </div>
           <div>
-            <span className="kbd">RMB / K</span> Đỡ / Parry
+            <span className="kbd">RMB / K / Q</span> Đỡ / Parry
           </div>
           <div>
             <span className="kbd">Space</span> Lướt (Dash)
           </div>
+          <div style={{ gridColumn: '1 / -1' }}>
+            <span className="kbd">Tab</span> Bật/Tắt tự khóa mục tiêu (dễ chơi trên trackpad)
+          </div>
+        </div>
+
+        <div className="items-legend">
+          <span className="item-chip flame">Kiếm Lửa +50% DMG</span>
+          <span className="item-chip shield">Khiên +40 Giáp</span>
+          <span className="item-chip heal">Bình Máu +35 HP</span>
+          <span className="item-chip haste">Haste +Tốc độ</span>
         </div>
       </div>
     </div>

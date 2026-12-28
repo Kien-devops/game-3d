@@ -86,6 +86,50 @@ body,
   letter-spacing: -0.02em;
 }
 
+.lobby-sub {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.items-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+.item-chip {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: #09090b;
+}
+
+.item-chip.flame {
+  border-color: rgba(245, 158, 11, 0.5);
+  color: #fcd34d;
+}
+
+.item-chip.shield {
+  border-color: rgba(56, 189, 248, 0.5);
+  color: #7dd3fc;
+}
+
+.item-chip.heal {
+  border-color: rgba(16, 185, 129, 0.5);
+  color: #6ee7b7;
+}
+
+.item-chip.haste {
+  border-color: rgba(234, 179, 8, 0.5);
+  color: #fef08a;
+}
+
 .status-pill {
   font-family: var(--font-mono);
   font-size: 11px;
@@ -281,7 +325,18 @@ body,
   overflow: hidden;
 }
 
+.bar-fill-trail {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  background: #f4f4f5;
+  opacity: 0.6;
+  transition: width 0.28s ease-out;
+}
+
 .bar-fill-hp {
+  position: relative;
   height: 100%;
   background: var(--accent);
   transition: width 0.08s linear;
@@ -333,6 +388,49 @@ body,
 .buff-tag.haste {
   border-color: rgba(56, 189, 248, 0.6);
   color: #7dd3fc;
+}
+
+.buff-tag.combo {
+  border-color: rgba(16, 185, 129, 0.65);
+  color: #6ee7b7;
+}
+
+.buff-tag.neutral {
+  border-color: var(--border-strong);
+  color: var(--muted);
+}
+
+.buff-tag.danger {
+  border-color: rgba(239, 68, 68, 0.65);
+  color: #fca5a5;
+}
+
+.popup-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+@keyframes floatUp {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -44px) scale(1.08);
+  }
+}
+
+.floating-popup {
+  position: absolute;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.9);
+  animation: floatUp 0.76s ease-out forwards;
 }
 
 .score-box {

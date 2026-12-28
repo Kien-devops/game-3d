@@ -1,38 +1,61 @@
+import { useEffect, useState } from 'react';
 import { ROUNDS_TO_WIN, type PlayerState, type RoomSnapshot } from '@blade-arena/shared';
+import type { FloatingTextEvent, GraphicsQuality } from '../scene/ArenaEngine';
 
 interface CombatHudProps {
   snapshot: RoomSnapshot;
   localPlayerId: string | null;
   latencyMs: number | null;
   opponentLeft: boolean;
+  popups: FloatingTextEvent[];
+  muted: boolean;
+  lockOn: boolean;
+  quality: GraphicsQuality;
+  onToggleMute: () => void;
+  onToggleLockOn: () => void;
+  onToggleQuality: () => void;
   onRematch: () => void;
   onLeave: () => void;
 }
 
 function FighterBar({ player, isEnemy }: { player: PlayerState | undefined; isEnemy: boolean }) {
+  const [trailHp, setTrailHp] = useState(player?.hp ?? 100);
+
+  useEffect(() => {
+    const target = player?.hp ?? 0;
+    if (target >= trailHp) {
+      setTrailHp(target);
+      return;
+    }
+    const timer = window.setTimeout(() => setTrailHp(target), 220);
+    return () => window.clearTimeout(timer);
+  }, [player?.hp, trailHp]);
+
   if (!player) {
     return (
       <div className="fighter-hud">
         <div className="fighter-hud-row">
-          <span style={{ color: 'var(--muted)' }}>Đang chờ...</span>
+          <span style={{ color: 'var(--muted)' }}>Đang chờ đối thủ...</span>
         </div>
       </div>
     );
   }
 
   const hpPct = Math.max(0, Math.min(100, (player.hp / player.maxHp) * 100));
+  const trailPct = Math.max(hpPct, Math.min(100, (trailHp / player.maxHp) * 100));
   const shieldPct = Math.max(0, Math.min(100, (player.shield / player.maxHp) * 100));
   const stamPct = Math.max(0, Math.min(100, (player.stamina / player.maxStamina) * 100));
 
   return (
     <div className="fighter-hud">
       <div className="fighter-hud-row">
-        <span>{player.name}</span>
+        <span className="fighter-name">{player.name}</span>
         <span className="fighter-hud-meta">
           {player.hp} HP{player.shield > 0 ? ` +${player.shield}` : ''}
         </span>
       </div>
       <div className="bar-track">
+        <div className="bar-fill-trail" style={{ width: `${trailPct}%` }} />
         <div
           className={`bar-fill-hp ${isEnemy ? 'enemy' : ''}`}
           style={{ width: `${hpPct}%` }}
@@ -43,6 +66,9 @@ function FighterBar({ player, isEnemy }: { player: PlayerState | undefined; isEn
         <div className="bar-fill-stamina" style={{ width: `${stamPct}%` }} />
       </div>
       <div className="buff-row">
+        {player.comboStep >= 2 && (
+          <span className="buff-tag combo">COMBO x{player.comboStep}</span>
+        )}
         {player.buffs.flameBladeMs > 0 && (
           <span className="buff-tag flame">
             FLAME {(player.buffs.flameBladeMs / 1000).toFixed(1)}s
@@ -53,9 +79,12 @@ function FighterBar({ player, isEnemy }: { player: PlayerState | undefined; isEn
             HASTE {(player.buffs.hasteMs / 1000).toFixed(1)}s
           </span>
         )}
-        {player.stunTimerMs > 0 && (
-          <span className="buff-tag flame">STUNNED</span>
+        {player.dashCooldownMs > 0 && (
+          <span className="buff-tag neutral">
+            DASH {(player.dashCooldownMs / 1000).toFixed(1)}s
+          </span>
         )}
+        {player.stunTimerMs > 0 && <span className="buff-tag danger">STUNNED</span>}
       </div>
     </div>
   );
@@ -66,6 +95,13 @@ export function CombatHud({
   localPlayerId,
   latencyMs,
   opponentLeft,
+  popups,
+  muted,
+  lockOn,
+  quality,
+  onToggleMute,
+  onToggleLockOn,
+  onToggleQuality,
   onRematch,
   onLeave,
 }: CombatHudProps) {
@@ -76,6 +112,19 @@ export function CombatHud({
 
   return (
     <div className="hud-layer">
+      {/* Screen-projected floating combat numbers */}
+      <div className="popup-layer">
+        {popups.map((p) => (
+          <span
+            key={p.id}
+            className="floating-popup"
+            style={{ left: p.x, top: p.y, color: p.color }}
+          >
+            {p.text}
+          </span>
+        ))}
+      </div>
+
       <div className="hud-top">
         <FighterBar player={me} isEnemy={false} />
         <div className="score-box">
@@ -134,7 +183,15 @@ export function CombatHud({
           <span>{latencyMs !== null ? `${latencyMs} ms` : '-- ms'}</span>
         </div>
         <div className="hud-chip">
-          <span>WASD / LMB Chém / RMB Đỡ / Space Dash</span>
+          <button type="button" className="hud-btn-small" onClick={onToggleLockOn} aria-label="Toggle auto lock-on">
+            LOCK: {lockOn ? 'ON' : 'OFF'} [Tab]
+          </button>
+          <button type="button" className="hud-btn-small" onClick={onToggleQuality} aria-label="Toggle graphics quality">
+            GFX: {quality.toUpperCase()}
+          </button>
+          <button type="button" className="hud-btn-small" onClick={onToggleMute} aria-label="Toggle audio">
+            SFX: {muted ? 'OFF' : 'ON'}
+          </button>
           <button type="button" className="hud-btn-small" onClick={onLeave}>
             Thoát
           </button>

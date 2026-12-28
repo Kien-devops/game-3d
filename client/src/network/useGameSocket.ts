@@ -9,6 +9,10 @@ import type {
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'disconnected';
 
+interface UseGameSocketOptions {
+  onSnapshot?: (snapshot: RoomSnapshot) => void;
+}
+
 interface GameSocketState {
   status: ConnectionStatus;
   playerId: string | null;
@@ -29,12 +33,47 @@ function getWebSocketUrl(): string {
   return `${protocol}//${window.location.host}/ws`;
 }
 
-export function useGameSocket(): GameSocketState {
+function hasCriticalHudChange(prev: RoomSnapshot | null, next: RoomSnapshot): boolean {
+  if (!prev) return true;
+  if (
+    prev.phase !== next.phase ||
+    prev.round !== next.round ||
+    prev.roomCode !== next.roomCode ||
+    prev.winnerId !== next.winnerId ||
+    prev.matchWinnerId !== next.matchWinnerId ||
+    next.events.length > 0 ||
+    prev.players.length !== next.players.length
+  ) {
+    return true;
+  }
+  for (let i = 0; i < next.players.length; i += 1) {
+    const a = prev.players[i];
+    const b = next.players[i];
+    if (!a || !b) return true;
+    if (
+      a.hp !== b.hp ||
+      a.shield !== b.shield ||
+      a.score !== b.score ||
+      a.comboStep !== b.comboStep ||
+      (a.stunTimerMs > 0) !== (b.stunTimerMs > 0)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function useGameSocket(options: UseGameSocketOptions = {}): GameSocketState {
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
   const pingTimerRef = useRef<number | null>(null);
   const retryDelayRef = useRef(800);
   const unmountedRef = useRef(false);
+  const onSnapshotRef = useRef(options.onSnapshot);
+  onSnapshotRef.current = options.onSnapshot;
+
+  const lastHudCommitRef = useRef(0);
+  const lastHudSnapshotRef = useRef<RoomSnapshot | null>(null);
 
   const [status, setStatus] = useState<ConnectionStatus>('connecting');
   const [playerId, setPlayerId] = useState<string | null>(null);
@@ -111,13 +150,27 @@ export function useGameSocket(): GameSocketState {
             setOpponentLeft(false);
             setError(null);
             break;
-          case 'snapshot':
-            setSnapshot(msg.snapshot);
+          case 'snapshot': {
+            // Hot path: push straight to 3D engine ref with zero React re-render
+            onSnapshotRef.current?.(msg.snapshot);
+
+            // Cold path: throttle React HUD updates to ~10Hz unless critical state changed
+            const now = performance.now();
+            if (
+              now - lastHudCommitRef.current >= 100 ||
+              hasCriticalHudChange(lastHudSnapshotRef.current, msg.snapshot)
+            ) {
+              lastHudCommitRef.current = now;
+              lastHudSnapshotRef.current = msg.snapshot;
+              setSnapshot(msg.snapshot);
+            }
             break;
+          }
           case 'opponent_left':
             setOpponentLeft(true);
             break;
           case 'left_room':
+            lastHudSnapshotRef.current = null;
             setRoomCode(null);
             setMode(null);
             setSnapshot(null);
@@ -143,6 +196,7 @@ export function useGameSocket(): GameSocketState {
           pingTimerRef.current = null;
         }
         if (unmountedRef.current) return;
+        lastHudSnapshotRef.current = null;
         setStatus('disconnected');
         setRoomCode(null);
         setMode(null);

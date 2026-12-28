@@ -30,6 +30,7 @@ export interface PlayerState {
   guarding: boolean;
   parryActive: boolean;
   attacking: boolean;
+  comboStep: 0 | 1 | 2 | 3;
   attackTimerMs: number;
   attackCooldownMs: number;
   dashing: boolean;

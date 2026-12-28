@@ -33,6 +33,9 @@ import {
   STAMINA_REGEN_PER_SEC,
   SWORD_ACTIVE_MS,
   SWORD_ARC_RAD,
+  SWORD_COMBO3_DAMAGE_MULT,
+  SWORD_COMBO3_KNOCKBACK_MULT,
+  SWORD_COMBO_RESET_MS,
   SWORD_COOLDOWN_MS,
   SWORD_DAMAGE,
   SWORD_FLAME_MULT,
@@ -61,6 +64,7 @@ interface InternalPlayer extends PlayerState {
   knockbackVx: number;
   knockbackVz: number;
   rematchReady: boolean;
+  comboResetTimerMs: number;
 }
 
 const ALL_ITEM_TYPES: readonly ItemType[] = [
@@ -122,6 +126,7 @@ function createInternalPlayer(
     guarding: false,
     parryActive: false,
     attacking: false,
+    comboStep: 0,
     attackTimerMs: 0,
     attackCooldownMs: 0,
     dashing: false,
@@ -142,6 +147,7 @@ function createInternalPlayer(
     knockbackVx: 0,
     knockbackVz: 0,
     rematchReady: false,
+    comboResetTimerMs: 0,
   };
 }
 
@@ -260,6 +266,8 @@ export class DuelRoom {
       p.guarding = false;
       p.parryActive = false;
       p.attacking = false;
+      p.comboStep = 0;
+      p.comboResetTimerMs = 0;
       p.attackTimerMs = 0;
       p.attackCooldownMs = 0;
       p.dashing = false;
@@ -399,6 +407,13 @@ export class DuelRoom {
         p.attackHitApplied = false;
       }
     }
+
+    if (p.comboResetTimerMs > 0) {
+      p.comboResetTimerMs = Math.max(0, p.comboResetTimerMs - dtMs);
+      if (p.comboResetTimerMs === 0 && !p.attacking) {
+        p.comboStep = 0;
+      }
+    }
   }
 
   private updatePlayerActionAndMove(
@@ -460,11 +475,13 @@ export class DuelRoom {
       p.stamina >= SWORD_STAMINA_COST
     ) {
       p.attacking = true;
+      p.comboStep = p.comboResetTimerMs > 0 ? ((p.comboStep % 3) + 1) as 1 | 2 | 3 : 1;
+      p.comboResetTimerMs = SWORD_COMBO_RESET_MS;
       p.attackTimerMs = SWORD_WINDUP_MS + SWORD_ACTIVE_MS + SWORD_RECOVERY_MS;
       p.attackCooldownMs = SWORD_COOLDOWN_MS;
       p.attackHitApplied = false;
       p.stamina -= SWORD_STAMINA_COST;
-      this.emitEvent('slash', p.x, p.z, p.id, nowMs);
+      this.emitEvent('slash', p.x, p.z, p.id, nowMs, { value: p.comboStep });
     }
 
     // Stamina regeneration
@@ -586,21 +603,26 @@ export class DuelRoom {
       return;
     }
 
-    const baseDamage = SWORD_DAMAGE * (attacker.buffs.flameBladeMs > 0 ? SWORD_FLAME_MULT : 1);
+    const isFinisher = attacker.comboStep === 3;
+    const baseDamage =
+      SWORD_DAMAGE *
+      (attacker.buffs.flameBladeMs > 0 ? SWORD_FLAME_MULT : 1) *
+      (isFinisher ? SWORD_COMBO3_DAMAGE_MULT : 1);
+    const knockMult = isFinisher ? SWORD_COMBO3_KNOCKBACK_MULT : 1;
     let finalDamage = baseDamage;
 
     if (defender.guarding) {
       finalDamage = Math.round(baseDamage * (1 - GUARD_DAMAGE_REDUCTION));
       defender.stamina = Math.max(0, defender.stamina - GUARD_STAMINA_DRAIN_ON_HIT);
-      defender.knockbackVx = nx * (HIT_KNOCKBACK * 0.55);
-      defender.knockbackVz = nz * (HIT_KNOCKBACK * 0.55);
+      defender.knockbackVx = nx * (HIT_KNOCKBACK * 0.55 * knockMult);
+      defender.knockbackVz = nz * (HIT_KNOCKBACK * 0.55 * knockMult);
       this.emitEvent('block', defender.x, defender.z, defender.id, nowMs, {
         targetId: attacker.id,
         value: finalDamage,
       });
     } else {
-      defender.knockbackVx = nx * HIT_KNOCKBACK;
-      defender.knockbackVz = nz * HIT_KNOCKBACK;
+      defender.knockbackVx = nx * (HIT_KNOCKBACK * knockMult);
+      defender.knockbackVz = nz * (HIT_KNOCKBACK * knockMult);
       this.emitEvent('hit', defender.x, defender.z, attacker.id, nowMs, {
         targetId: defender.id,
         value: Math.round(finalDamage),
@@ -717,6 +739,7 @@ export class DuelRoom {
         guarding: p.guarding,
         parryActive: p.parryActive,
         attacking: p.attacking,
+        comboStep: p.comboStep,
         attackTimerMs: Math.round(p.attackTimerMs),
         attackCooldownMs: Math.round(p.attackCooldownMs),
         dashing: p.dashing,
