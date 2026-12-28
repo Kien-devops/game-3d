@@ -1,0 +1,16 @@
+{
+  "name": "blade-arena-3d",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "workspaces": [
+    "shared",
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@blade-arena/shared && npm run build --workspace=@blade-arena/server && npm run build --workspace=@blade-arena/client",
+    "typecheck": "npm run typecheck --workspace=@blade-arena/shared && npm run typecheck --workspace=@blade-arena/server && npm run typecheck --workspace=@blade-arena/client",
+    "test": "npm run test --workspace=@blade-arena/server"
+  }
+}
