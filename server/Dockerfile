@@ -29,7 +29,7 @@ RUN npm ci --omit=dev --workspace=@blade-arena/shared --workspace=@blade-arena/s
 COPY --from=builder /app/shared/dist ./shared/dist
 COPY --from=builder /app/server/dist ./server/dist
 
-USER node
+USER 1000:1000
 EXPOSE 3001
 
 HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
