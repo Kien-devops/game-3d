@@ -1,49 +1,101 @@
 import * as THREE from 'three';
-import {
-  SWORD_ACTIVE_MS,
-  SWORD_ARC_RAD,
-  SWORD_RANGE,
-  SWORD_RECOVERY_MS,
-  SWORD_WINDUP_MS,
-  type PlayerState,
-} from '@blade-arena/shared';
+import { SWORD_ARC_RAD, SWORD_RANGE, type PlayerState } from '@blade-arena/shared';
+import { ModelCache, type FighterModelKind } from './ModelCache';
+
+type AnimKey =
+  | 'idle'
+  | 'run'
+  | 'guard'
+  | 'attack1'
+  | 'attack2'
+  | 'attack3'
+  | 'dash'
+  | 'hit'
+  | 'death';
+
+const ANIM_CLIP_NAMES: Record<AnimKey, readonly string[]> = {
+  idle: ['Idle'],
+  run: ['Running_A'],
+  guard: ['Blocking', 'Block'],
+  attack1: ['1H_Melee_Attack_Slice_Diagonal'],
+  attack2: ['1H_Melee_Attack_Slice_Horizontal'],
+  attack3: ['1H_Melee_Attack_Chop'],
+  dash: ['Dodge_Forward'],
+  hit: ['Hit_A'],
+  death: ['Death_A'],
+};
+
+const ONE_SHOT_KEYS: ReadonlySet<AnimKey> = new Set([
+  'attack1',
+  'attack2',
+  'attack3',
+  'dash',
+  'hit',
+  'death',
+]);
+
+const MODEL_SCALE = 1.05;
+const CROSSFADE_SEC = 0.1;
+const ATTACK_TIME_SCALE = 1.35;
+const FLAME_EMISSIVE_HEX = 0xd97706;
+const FLAME_EMISSIVE_INTENSITY = 0.85;
 
 export class FighterMesh {
   readonly root = new THREE.Group();
-  private readonly armorMat: THREE.MeshStandardMaterial;
-  private readonly accentMat: THREE.MeshStandardMaterial;
-  private readonly bladeMat: THREE.MeshStandardMaterial;
-  private readonly bodyGroup = new THREE.Group();
-  private readonly swordPivot = new THREE.Group();
-  private readonly shieldGroup = new THREE.Group();
+
+  private readonly kind: FighterModelKind;
+  private readonly accentHex: number;
+  private readonly baseArmorHex = 0x27272a;
+
+  // Fallback placeholder shown only until the KayKit GLB finishes loading
+  private readonly placeholderGroup = new THREE.Group();
+  private readonly placeholderArmorMat: THREE.MeshStandardMaterial;
+  private readonly placeholderAccentMat: THREE.MeshStandardMaterial;
+  private readonly placeholderBladeMat: THREE.MeshStandardMaterial;
+
+  // Always-present tactical indicators
+  private readonly shadowDisc: THREE.Mesh;
+  private readonly rangeArc: THREE.Mesh | null = null;
   private readonly shieldDome: THREE.Mesh;
-  private readonly leftLeg: THREE.Mesh;
-  private readonly rightLeg: THREE.Mesh;
-  private readonly cape: THREE.Mesh;
   private readonly flameRing: THREE.Mesh;
   private readonly hasteRing: THREE.Mesh;
   private readonly stunRing: THREE.Mesh;
-  private readonly rangeArc: THREE.Mesh | null = null;
 
-  private readonly baseArmorHex = 0x27272a;
-  private readonly accentHex: number;
+  // Real KayKit model & animation state
+  private modelScene: THREE.Object3D | null = null;
+  private mixer: THREE.AnimationMixer | null = null;
+  private actions = new Map<AnimKey, THREE.AnimationAction>();
+  private weaponMaterials: THREE.MeshStandardMaterial[] = [];
+  private clonedMaterials: THREE.Material[] = [];
+  private currentAnim: AnimKey | null = null;
+  private unsubscribeCache: (() => void) | null = null;
+
   private displayX = 0;
   private displayZ = 0;
   private displayFacing = 0;
   private initialized = false;
-  private walkPhase = 0;
+  private disposed = false;
+
+  // Edge detection for one-shot animations
+  private wasAttacking = false;
+  private lastComboStep: 0 | 1 | 2 | 3 = 0;
+  private lastAttackTimerMs = 0;
+  private wasDashing = false;
+  private wasHit = false;
+  private flameActive = false;
 
   constructor(isLocal: boolean) {
+    this.kind = isLocal ? 'knight' : 'barbarian';
     this.accentHex = isLocal ? 0x10b981 : 0xe11d48;
 
     // Contact shadow
-    const shadowDisc = new THREE.Mesh(
+    this.shadowDisc = new THREE.Mesh(
       new THREE.CircleGeometry(0.82, 24),
       new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.42 }),
     );
-    shadowDisc.rotation.x = -Math.PI / 2;
-    shadowDisc.position.y = 0.03;
-    this.root.add(shadowDisc);
+    this.shadowDisc.rotation.x = -Math.PI / 2;
+    this.shadowDisc.position.y = 0.03;
+    this.root.add(this.shadowDisc);
 
     // Subtle sword reach arc & facing reticle for local player
     if (isLocal) {
@@ -71,135 +123,47 @@ export class FighterMesh {
       this.root.add(this.rangeArc);
     }
 
-    this.armorMat = new THREE.MeshStandardMaterial({
+    // Minimal placeholder silhouette while GLB loads
+    this.placeholderArmorMat = new THREE.MeshStandardMaterial({
       color: this.baseArmorHex,
-      roughness: 0.38,
-      metalness: 0.72,
+      roughness: 0.4,
+      metalness: 0.7,
     });
-    this.accentMat = new THREE.MeshStandardMaterial({
+    this.placeholderAccentMat = new THREE.MeshStandardMaterial({
       color: this.accentHex,
       roughness: 0.4,
       metalness: 0.35,
     });
-
-    this.root.add(this.bodyGroup);
-
-    // Legs (articulated stride)
-    const legGeo = new THREE.BoxGeometry(0.24, 0.62, 0.28);
-    this.leftLeg = new THREE.Mesh(legGeo, this.armorMat);
-    this.leftLeg.position.set(-0.2, 0.36, 0);
-    this.leftLeg.castShadow = true;
-    this.rightLeg = new THREE.Mesh(legGeo, this.armorMat);
-    this.rightLeg.position.set(0.2, 0.36, 0);
-    this.rightLeg.castShadow = true;
-    this.bodyGroup.add(this.leftLeg, this.rightLeg);
-
-    // Cuirass torso
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.86, 0.48), this.armorMat);
-    torso.position.y = 1.05;
-    torso.castShadow = true;
-    this.bodyGroup.add(torso);
-
-    // Chest emblem / tabard
-    const tabard = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.92, 0.52), this.accentMat);
-    tabard.position.y = 0.94;
-    this.bodyGroup.add(tabard);
-
-    // Belt
-    const belt = new THREE.Mesh(
-      new THREE.BoxGeometry(0.8, 0.14, 0.54),
-      new THREE.MeshStandardMaterial({ color: 0x52525b, roughness: 0.35, metalness: 0.85 }),
-    );
-    belt.position.y = 0.68;
-    this.bodyGroup.add(belt);
-
-    // Shoulder pauldrons
-    const pauldronGeo = new THREE.SphereGeometry(0.26, 12, 10);
-    const leftPauldron = new THREE.Mesh(pauldronGeo, this.armorMat);
-    leftPauldron.position.set(-0.5, 1.38, 0);
-    leftPauldron.scale.set(1, 0.82, 1.15);
-    leftPauldron.castShadow = true;
-    const rightPauldron = new THREE.Mesh(pauldronGeo, this.armorMat);
-    rightPauldron.position.set(0.5, 1.38, 0);
-    rightPauldron.scale.set(1, 0.82, 1.15);
-    rightPauldron.castShadow = true;
-    this.bodyGroup.add(leftPauldron, rightPauldron);
-
-    // Cape
-    this.cape = new THREE.Mesh(
-      new THREE.BoxGeometry(0.68, 0.98, 0.06),
-      this.accentMat,
-    );
-    this.cape.position.set(0, 0.98, -0.32);
-    this.cape.rotation.x = 0.14;
-    this.cape.castShadow = true;
-    this.bodyGroup.add(this.cape);
-
-    // Sculpted knight helmet
-    const helmet = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.46, 0.48), this.armorMat);
-    helmet.position.set(0, 1.72, 0.04);
-    helmet.castShadow = true;
-    this.bodyGroup.add(helmet);
-
-    const visor = new THREE.Mesh(
-      new THREE.BoxGeometry(0.38, 0.1, 0.08),
-      new THREE.MeshBasicMaterial({ color: this.accentHex }),
-    );
-    visor.position.set(0, 1.72, 0.27);
-    this.bodyGroup.add(visor);
-
-    const crest = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.24, 0.6), this.accentMat);
-    crest.position.set(0, 1.98, -0.04);
-    crest.castShadow = true;
-    this.bodyGroup.add(crest);
-
-    // Sword arm & detailed longsword
-    this.swordPivot.position.set(0.54, 1.2, 0.1);
-    const grip = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.055, 0.055, 0.36, 8),
-      new THREE.MeshStandardMaterial({ color: 0x3f3f46, roughness: 0.7 }),
-    );
-    grip.rotation.x = Math.PI / 2;
-    grip.position.z = 0.18;
-
-    const pommel = new THREE.Mesh(
-      new THREE.SphereGeometry(0.08, 8, 8),
-      new THREE.MeshStandardMaterial({ color: 0xd4d4d8, roughness: 0.25, metalness: 0.9 }),
-    );
-    pommel.position.z = 0;
-
-    const guard = new THREE.Mesh(
-      new THREE.BoxGeometry(0.52, 0.09, 0.09),
-      new THREE.MeshStandardMaterial({ color: 0xd4d4d8, roughness: 0.25, metalness: 0.92 }),
-    );
-    guard.position.z = 0.36;
-
-    this.bladeMat = new THREE.MeshStandardMaterial({
+    this.placeholderBladeMat = new THREE.MeshStandardMaterial({
       color: 0xf4f4f5,
-      roughness: 0.16,
-      metalness: 0.95,
+      roughness: 0.2,
+      metalness: 0.9,
       emissive: 0x000000,
     });
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.16, 1.9), this.bladeMat);
-    blade.position.z = 1.34;
+
+    const torso = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.36, 0.78, 6, 10),
+      this.placeholderArmorMat,
+    );
+    torso.position.y = 0.85;
+    torso.castShadow = true;
+
+    const head = new THREE.Mesh(
+      new THREE.SphereGeometry(0.28, 10, 10),
+      this.placeholderAccentMat,
+    );
+    head.position.y = 1.62;
+    head.castShadow = true;
+
+    const blade = new THREE.Mesh(
+      new THREE.BoxGeometry(0.09, 0.14, 1.4),
+      this.placeholderBladeMat,
+    );
+    blade.position.set(0.48, 1.05, 0.7);
     blade.castShadow = true;
 
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.095, 0.34, 4), this.bladeMat);
-    tip.rotation.x = Math.PI / 2;
-    tip.rotation.y = Math.PI / 4;
-    tip.position.z = 2.42;
-    this.swordPivot.add(pommel, grip, guard, blade, tip);
-    this.bodyGroup.add(this.swordPivot);
-
-    // Shield arm & heater shield
-    this.shieldGroup.position.set(-0.56, 1.12, 0.32);
-    const shieldPlate = new THREE.Mesh(
-      new THREE.BoxGeometry(0.12, 0.9, 0.68),
-      new THREE.MeshStandardMaterial({ color: 0x3f3f46, roughness: 0.32, metalness: 0.85 }),
-    );
-    const shieldFace = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.66, 0.48), this.accentMat);
-    this.shieldGroup.add(shieldPlate, shieldFace);
-    this.bodyGroup.add(this.shieldGroup);
+    this.placeholderGroup.add(torso, head, blade);
+    this.root.add(this.placeholderGroup);
 
     // Energy shield dome when Aegis Shield is active
     this.shieldDome = new THREE.Mesh(
@@ -218,7 +182,12 @@ export class FighterMesh {
     // Buff rings
     this.flameRing = new THREE.Mesh(
       new THREE.RingGeometry(0.88, 1.04, 28),
-      new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide, transparent: true, opacity: 0.88 }),
+      new THREE.MeshBasicMaterial({
+        color: 0xf59e0b,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.88,
+      }),
     );
     this.flameRing.rotation.x = -Math.PI / 2;
     this.flameRing.position.y = 0.05;
@@ -227,7 +196,12 @@ export class FighterMesh {
 
     this.hasteRing = new THREE.Mesh(
       new THREE.RingGeometry(1.06, 1.18, 28),
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.78 }),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.78,
+      }),
     );
     this.hasteRing.rotation.x = -Math.PI / 2;
     this.hasteRing.position.y = 0.04;
@@ -242,6 +216,127 @@ export class FighterMesh {
     this.stunRing.position.y = 2.24;
     this.stunRing.visible = false;
     this.root.add(this.stunRing);
+
+    // Attach immediately if cached, otherwise subscribe and kick off preload
+    if (!this.tryAttachModel()) {
+      this.unsubscribeCache = ModelCache.subscribe((ready) => {
+        if (ready && !this.disposed && !this.modelScene) {
+          this.tryAttachModel();
+        }
+      });
+      void ModelCache.preloadAll();
+    }
+  }
+
+  private tryAttachModel(): boolean {
+    const cloned = ModelCache.cloneModel(this.kind);
+    if (!cloned) {
+      return false;
+    }
+
+    this.modelScene = cloned.scene;
+    this.modelScene.scale.setScalar(MODEL_SCALE);
+    this.clonedMaterials = cloned.clonedMaterials;
+    this.weaponMaterials = [];
+
+    for (const mat of cloned.clonedMaterials) {
+      if (mat instanceof THREE.MeshStandardMaterial) {
+        this.weaponMaterials.push(mat);
+      }
+    }
+
+    this.mixer = new THREE.AnimationMixer(this.modelScene);
+    const clipMap = new Map<string, THREE.AnimationClip>();
+    for (const clip of cloned.animations) {
+      clipMap.set(clip.name, clip);
+    }
+
+    const keys = Object.keys(ANIM_CLIP_NAMES) as AnimKey[];
+    for (const key of keys) {
+      const candidateNames = ANIM_CLIP_NAMES[key];
+      let clip: THREE.AnimationClip | undefined;
+      for (const name of candidateNames) {
+        const found = clipMap.get(name);
+        if (found) {
+          clip = found;
+          break;
+        }
+      }
+      if (!clip) {
+        continue;
+      }
+
+      const action = this.mixer.clipAction(clip);
+      if (ONE_SHOT_KEYS.has(key)) {
+        action.setLoop(THREE.LoopOnce, 1);
+        action.clampWhenFinished = key === 'death';
+      } else {
+        action.setLoop(THREE.LoopRepeat, Infinity);
+      }
+      this.actions.set(key, action);
+    }
+
+    this.placeholderGroup.visible = false;
+    this.root.add(this.modelScene);
+    this.playAnim('idle', false, 1);
+
+    if (this.unsubscribeCache) {
+      this.unsubscribeCache();
+      this.unsubscribeCache = null;
+    }
+    return true;
+  }
+
+  private playAnim(key: AnimKey, forceRestart: boolean, timeScale: number): void {
+    const next = this.actions.get(key);
+    if (!next) {
+      return;
+    }
+
+    if (this.currentAnim === key && !forceRestart) {
+      next.timeScale = timeScale;
+      return;
+    }
+
+    const prev = this.currentAnim ? this.actions.get(this.currentAnim) : null;
+    if (prev && prev !== next) {
+      prev.fadeOut(CROSSFADE_SEC);
+    }
+
+    next.reset();
+    next.enabled = true;
+    next.timeScale = timeScale;
+    next.setEffectiveWeight(1);
+    next.fadeIn(CROSSFADE_SEC);
+    next.play();
+    this.currentAnim = key;
+  }
+
+  private updateFlameTint(active: boolean): void {
+    if (this.flameActive === active) {
+      return;
+    }
+    this.flameActive = active;
+
+    if (active) {
+      this.placeholderBladeMat.color.setHex(0xfde68a);
+      this.placeholderBladeMat.emissive.setHex(FLAME_EMISSIVE_HEX);
+      this.placeholderBladeMat.emissiveIntensity = FLAME_EMISSIVE_INTENSITY;
+      for (const mat of this.weaponMaterials) {
+        mat.emissive.setHex(FLAME_EMISSIVE_HEX);
+        mat.emissiveIntensity = FLAME_EMISSIVE_INTENSITY;
+      }
+      this.flameRing.visible = true;
+    } else {
+      this.placeholderBladeMat.color.setHex(0xf4f4f5);
+      this.placeholderBladeMat.emissive.setHex(0x000000);
+      this.placeholderBladeMat.emissiveIntensity = 0;
+      for (const mat of this.weaponMaterials) {
+        mat.emissive.setHex(0x000000);
+        mat.emissiveIntensity = 0;
+      }
+      this.flameRing.visible = false;
+    }
   }
 
   update(
@@ -272,83 +367,105 @@ export class FighterMesh {
     this.root.position.set(this.displayX, 0, this.displayZ);
     this.root.rotation.y = this.displayFacing;
 
-    // Animated leg stride + cape sway
-    const speed = overridePos ? overridePos.speed : Math.hypot(state.vx, state.vz);
-    if (speed > 0.35 && !state.dashing) {
-      this.walkPhase += dtSec * Math.min(14, speed * 1.45);
-      this.leftLeg.rotation.x = Math.sin(this.walkPhase) * 0.55;
-      this.rightLeg.rotation.x = -Math.sin(this.walkPhase) * 0.55;
-      this.bodyGroup.position.y = Math.abs(Math.cos(this.walkPhase)) * 0.08;
-      this.cape.rotation.x = 0.28 + Math.min(0.45, speed * 0.04);
-    } else if (state.dashing) {
-      this.leftLeg.rotation.x = -0.35;
-      this.rightLeg.rotation.x = 0.45;
-      this.bodyGroup.position.y = 0.12;
-      this.cape.rotation.x = 0.85;
-    } else {
-      this.leftLeg.rotation.x *= 0.82;
-      this.rightLeg.rotation.x *= 0.82;
-      this.bodyGroup.position.y *= 0.85;
-      this.cape.rotation.x = 0.14;
+    // Fallback hit flash when placeholder is still active
+    if (!this.modelScene) {
+      this.placeholderArmorMat.color.setHex(state.hitFlashMs > 0 ? 0xfafafa : this.baseArmorHex);
     }
 
-    // Hit flash
-    this.armorMat.color.setHex(state.hitFlashMs > 0 ? 0xfafafa : this.baseArmorHex);
-
-    // Flame blade glow
-    if (state.buffs.flameBladeMs > 0) {
-      this.bladeMat.color.setHex(0xfde68a);
-      this.bladeMat.emissive.setHex(0xd97706);
-      this.flameRing.visible = true;
-    } else {
-      this.bladeMat.color.setHex(0xf4f4f5);
-      this.bladeMat.emissive.setHex(0x000000);
-      this.flameRing.visible = false;
-    }
-
+    // Flame blade emissive tint & tactical rings
+    this.updateFlameTint(state.buffs.flameBladeMs > 0);
     this.hasteRing.visible = state.buffs.hasteMs > 0;
     this.shieldDome.visible = state.shield > 0;
     this.shieldDome.rotation.y += dtSec * 0.8;
     this.stunRing.visible = state.stunTimerMs > 0;
     this.stunRing.rotation.z += dtSec * 4;
 
-    // Guard / shield pose
-    if (state.guarding) {
-      this.shieldGroup.position.set(-0.22, 1.18, 0.72);
-      this.shieldGroup.rotation.y = Math.PI * 0.46;
-      this.swordPivot.rotation.set(-0.4, 0.55, 0);
-    } else {
-      this.shieldGroup.position.set(-0.56, 1.12, 0.3);
-      this.shieldGroup.rotation.y = Math.PI * 0.12;
-      this.swordPivot.rotation.set(0, -0.22, 0);
-    }
+    if (this.mixer) {
+      const speed = overridePos ? overridePos.speed : Math.hypot(state.vx, state.vz);
+      const isHit = state.stunTimerMs > 0 || state.hitFlashMs > 0;
 
-    // 3-hit combo sword swing animations
-    if (state.attacking) {
-      const total = SWORD_WINDUP_MS + SWORD_ACTIVE_MS + SWORD_RECOVERY_MS;
-      const elapsed = total - state.attackTimerMs;
-      const flip = state.comboStep === 2 ? -1 : 1;
-      const extraSweep = state.comboStep === 3 ? 0.55 : 0;
-
-      if (elapsed < SWORD_WINDUP_MS) {
-        const t = elapsed / SWORD_WINDUP_MS;
-        this.swordPivot.rotation.y = (-0.25 - t * (1.2 + extraSweep)) * flip;
-        this.swordPivot.rotation.x = state.comboStep === 3 ? -t * 0.45 : 0;
-      } else if (elapsed < SWORD_WINDUP_MS + SWORD_ACTIVE_MS) {
-        const t = (elapsed - SWORD_WINDUP_MS) / SWORD_ACTIVE_MS;
-        this.swordPivot.rotation.y = (-1.45 - extraSweep + t * (2.9 + extraSweep * 2)) * flip;
-        this.swordPivot.rotation.x = state.comboStep === 3 ? 0.2 : 0;
+      if (state.hp <= 0) {
+        this.playAnim('death', false, 1);
+      } else if (state.attacking) {
+        const attackKey: AnimKey =
+          state.comboStep === 2 ? 'attack2' : state.comboStep === 3 ? 'attack3' : 'attack1';
+        const isNewSwing =
+          !this.wasAttacking ||
+          state.comboStep !== this.lastComboStep ||
+          state.attackTimerMs > this.lastAttackTimerMs + 50;
+        this.playAnim(attackKey, isNewSwing, ATTACK_TIME_SCALE);
+      } else if (state.dashing) {
+        this.playAnim('dash', !this.wasDashing, 1.35);
+      } else if (state.stunTimerMs > 0) {
+        this.playAnim('hit', !this.wasHit, 1);
+      } else if (state.guarding) {
+        this.playAnim('guard', false, 1);
+      } else if (state.hitFlashMs > 0 && !this.wasHit) {
+        this.playAnim('hit', true, 1.2);
+      } else if (speed > 0.35) {
+        this.playAnim('run', false, Math.min(1.4, Math.max(0.85, speed * 0.14)));
       } else {
-        const t = (elapsed - SWORD_WINDUP_MS - SWORD_ACTIVE_MS) / SWORD_RECOVERY_MS;
-        this.swordPivot.rotation.y = (1.45 + extraSweep) * (1 - t) * flip;
-        this.swordPivot.rotation.x = 0;
+        this.playAnim('idle', false, 1);
       }
+
+      this.wasAttacking = state.attacking;
+      this.lastComboStep = state.comboStep;
+      this.lastAttackTimerMs = state.attackTimerMs;
+      this.wasDashing = state.dashing;
+      this.wasHit = isHit;
+
+      this.mixer.update(dtSec);
     }
   }
 
   dispose(): void {
-    this.armorMat.dispose();
-    this.accentMat.dispose();
-    this.bladeMat.dispose();
+    this.disposed = true;
+    if (this.unsubscribeCache) {
+      this.unsubscribeCache();
+      this.unsubscribeCache = null;
+    }
+
+    if (this.mixer) {
+      this.mixer.stopAllAction();
+      if (this.modelScene) {
+        this.mixer.uncacheRoot(this.modelScene);
+      }
+      this.mixer = null;
+    }
+
+    for (const mat of this.clonedMaterials) {
+      mat.dispose();
+    }
+    this.clonedMaterials = [];
+    this.weaponMaterials = [];
+    this.actions.clear();
+
+    this.placeholderArmorMat.dispose();
+    this.placeholderAccentMat.dispose();
+    this.placeholderBladeMat.dispose();
+    this.placeholderGroup.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+      }
+    });
+
+    const indicators: THREE.Mesh[] = [
+      this.shadowDisc,
+      this.shieldDome,
+      this.flameRing,
+      this.hasteRing,
+      this.stunRing,
+    ];
+    if (this.rangeArc) {
+      indicators.push(this.rangeArc);
+    }
+    for (const mesh of indicators) {
+      mesh.geometry.dispose();
+      if (Array.isArray(mesh.material)) {
+        for (const m of mesh.material) m.dispose();
+      } else {
+        mesh.material.dispose();
+      }
+    }
   }
 }

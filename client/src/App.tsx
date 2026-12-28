@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CombatEvent, RoomSnapshot } from '@blade-arena/shared';
 import { useGameSocket } from './network/useGameSocket';
 import { ArenaEngine, type FloatingTextEvent, type GraphicsQuality } from './scene/ArenaEngine';
+import { modelCache } from './scene/ModelCache';
 import { SoundEngine } from './audio/SoundEngine';
 import { LobbyOverlay } from './components/LobbyOverlay';
 import { CombatHud } from './components/CombatHud';
@@ -15,6 +16,13 @@ export function App() {
   const [muted, setMuted] = useState(false);
   const [lockOn, setLockOn] = useState(true);
   const [quality, setQuality] = useState<GraphicsQuality>('high');
+  const [modelsReady, setModelsReady] = useState(() => modelCache.isReady());
+
+  useEffect(() => {
+    const unsubscribe = modelCache.subscribe(setModelsReady);
+    void modelCache.preloadAll();
+    return unsubscribe;
+  }, []);
 
   const handleDirectSnapshot = useCallback((snap: RoomSnapshot) => {
     engineRef.current?.setSnapshot(snap);
@@ -142,6 +150,7 @@ export function App() {
           roomCode={socket.roomCode}
           queuedPosition={socket.queuedPosition}
           error={socket.error}
+          modelsReady={modelsReady}
           onQuickMatch={(name) => socket.send({ type: 'join_quick', name })}
           onCreateRoom={(name) => socket.send({ type: 'create_room', name })}
           onJoinRoom={(name, roomCode) => socket.send({ type: 'join_room', name, roomCode })}

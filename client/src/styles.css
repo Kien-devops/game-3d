@@ -101,6 +101,15 @@ body,
   padding-top: 10px;
 }
 
+.lobby-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+
 .item-chip {
   font-family: var(--font-mono);
   font-size: 10px;

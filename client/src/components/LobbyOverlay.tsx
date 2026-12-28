@@ -6,6 +6,7 @@ interface LobbyOverlayProps {
   roomCode: string | null;
   queuedPosition: number | null;
   error: string | null;
+  modelsReady?: boolean;
   onQuickMatch: (name: string) => void;
   onCreateRoom: (name: string) => void;
   onJoinRoom: (name: string, code: string) => void;
@@ -19,6 +20,7 @@ export function LobbyOverlay({
   roomCode,
   queuedPosition,
   error,
+  modelsReady = true,
   onQuickMatch,
   onCreateRoom,
   onJoinRoom,
@@ -173,6 +175,15 @@ export function LobbyOverlay({
           <span className="item-chip shield">Khiên +40 Giáp</span>
           <span className="item-chip heal">Bình Máu +35 HP</span>
           <span className="item-chip haste">Haste +Tốc độ</span>
+        </div>
+
+        <div className="lobby-footer">
+          <span>
+            {modelsReady
+              ? '3D Models: Ready (Knight vs Barbarian)'
+              : '3D Models: Loading...'}
+          </span>
+          <span>Assets: KayKit CC0</span>
         </div>
       </div>
     </div>
